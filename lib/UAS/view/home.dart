@@ -3,14 +3,55 @@ import 'package:flutter/material.dart';
 
 import '../model/country.dart';
 import '../model/country_filter.dart';
+import '../viewmodel/auth_service.dart';
 import '../viewmodel/country_repository.dart';
+import '../viewmodel/favorite_service.dart';
 import '../viewmodel/unsplash_client.dart';
 import '../widgets/app_colors.dart';
 import '../widgets/editorial_country_card.dart';
 
+/// Opsi pengurutan daftar negara berdasarkan data valid dari REST Countries API.
+enum CountrySort {
+  nameAsc('Nama (A–Z)'),
+  nameDesc('Nama (Z–A)'),
+  populationDesc('Populasi Terbesar'),
+  areaDesc('Wilayah Terluas');
+
+  final String label;
+  const CountrySort(this.label);
+}
+
+List<Country> _sortCountries(List<Country> items, CountrySort sort) {
+  final list = List<Country>.of(items);
+  switch (sort) {
+    case CountrySort.nameAsc:
+      list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    case CountrySort.nameDesc:
+      list.sort((a, b) => b.name.toLowerCase().compareTo(a.name.toLowerCase()));
+    case CountrySort.populationDesc:
+      list.sort((a, b) {
+        final cmp = b.population.compareTo(a.population);
+        return cmp != 0
+            ? cmp
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    case CountrySort.areaDesc:
+      list.sort((a, b) {
+        final cmp = b.area.compareTo(a.area);
+        return cmp != 0
+            ? cmp
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+  }
+  return list;
+}
+
 /// Country Explorer - tema "Coastal Journey".
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final Future<List<Country>>? countriesFuture;
+  final FavoriteService? favoriteService;
+
+  const Home({super.key, this.countriesFuture, this.favoriteService});
 
   @override
   State<Home> createState() => _HomeState();
@@ -21,11 +62,12 @@ class _HomeState extends State<Home> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   RegionFilter _region = RegionFilter.all;
+  CountrySort _sort = CountrySort.nameAsc;
 
   @override
   void initState() {
     super.initState();
-    countryFuture = CountryRepository.instance.load();
+    countryFuture = widget.countriesFuture ?? CountryRepository.instance.load();
     // Membaca cache foto tersimpan lebih awal agar kartu langsung bergambar.
     UnsplashClient.instance.ensureLoaded();
     _searchController.addListener(() {
@@ -58,10 +100,19 @@ class _HomeState extends State<Home> {
           future: countryFuture,
           builder: (context, snapshot) {
             final all = snapshot.data ?? const <Country>[];
-            final countries = filterCountries(
-              all,
-              query: _query,
-              region: _region,
+            final regionCounts = snapshot.hasData
+                ? <RegionFilter, int>{
+                    for (final filter in RegionFilter.values)
+                      filter: filterCountries(
+                        all,
+                        query: _query,
+                        region: filter,
+                      ).length,
+                  }
+                : null;
+            final countries = _sortCountries(
+              filterCountries(all, query: _query, region: _region),
+              _sort,
             );
             final scale = MediaQuery.textScalerOf(
               context,
@@ -80,22 +131,17 @@ class _HomeState extends State<Home> {
                 SliverToBoxAdapter(
                   child: _RegionChips(
                     selected: _region,
+                    counts: regionCounts,
                     onSelected: (value) => setState(() => _region = value),
                   ),
                 ),
                 if (snapshot.hasData)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-                      child: Text(
-                        '${countries.length} negara'
-                        '${_region == RegionFilter.all ? '' : ' · ${_region.label}'}',
-                        style: TextStyle(
-                          color: kDeepTeal.withValues(alpha: 0.65),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                    child: _SummarySortBar(
+                      count: countries.length,
+                      region: _region,
+                      sort: _sort,
+                      onSortChanged: (value) => setState(() => _sort = value),
                     ),
                   ),
                 if (snapshot.connectionState == ConnectionState.waiting &&
@@ -160,6 +206,7 @@ class _HomeState extends State<Home> {
                         return EditorialCountryCard(
                           key: ValueKey(country.alpha2Code),
                           country: country,
+                          favoriteService: widget.favoriteService,
                           onTap: () => Navigator.pushNamed(
                             context,
                             '/detail',
@@ -186,46 +233,117 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 14),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'COUNTRY EXPLORER',
-            style: TextStyle(
-              color: kOcean,
-              fontSize: 11,
-              letterSpacing: 1.8,
-              fontWeight: FontWeight.w800,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'COUNTRY EXPLORER',
+                  style: TextStyle(
+                    color: kOcean,
+                    fontSize: 11,
+                    letterSpacing: 1.8,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Jelajahi Negara',
+                  style: TextStyle(
+                    color: kDeepTeal,
+                    fontSize: 30,
+                    height: 1.1,
+                    letterSpacing: -0.4,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Temukan tempat baru untuk perjalananmu.',
+                  style: TextStyle(
+                    color: kDeepTeal.withValues(alpha: 0.72),
+                    fontSize: 14.5,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const SizedBox(
+                  width: 64,
+                  height: 10,
+                  child: CustomPaint(painter: _WavePainter()),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Jelajahi Negara',
-            style: TextStyle(
-              color: kDeepTeal,
-              fontSize: 30,
-              height: 1.1,
-              letterSpacing: -0.4,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Temukan tempat baru untuk perjalananmu.',
-            style: TextStyle(
-              color: kDeepTeal.withValues(alpha: 0.72),
-              fontSize: 14.5,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 10),
-          const SizedBox(
-            width: 64,
-            height: 10,
-            child: CustomPaint(painter: _WavePainter()),
-          ),
+          const SizedBox(width: 12),
+          const _ProfileButton(),
         ],
       ),
+    );
+  }
+}
+
+/// Tombol profil ringkas bergaya Coastal Journey pada header Home.
+class _ProfileButton extends StatelessWidget {
+  const _ProfileButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AuthService.instance,
+      builder: (context, _) {
+        final user = AuthService.instance.currentUser;
+        return Tooltip(
+          message: 'Profil Pengguna',
+          child: Semantics(
+            button: true,
+            label: 'Profil Pengguna',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const Key('home_profile_button'),
+                onTap: () => Navigator.pushNamed(context, '/profile'),
+                customBorder: const CircleBorder(),
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: kDeepTeal,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: kSoftSeafoam, width: 2.5),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: kShadow,
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: user != null
+                      ? Text(
+                          user.initials,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.person_outline_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -396,14 +514,20 @@ class _SearchField extends StatelessWidget {
 
 class _RegionChips extends StatelessWidget {
   final RegionFilter selected;
+  final Map<RegionFilter, int>? counts;
   final ValueChanged<RegionFilter> onSelected;
 
-  const _RegionChips({required this.selected, required this.onSelected});
+  const _RegionChips({
+    required this.selected,
+    required this.counts,
+    required this.onSelected,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.6);
     return SizedBox(
-      height: 54,
+      height: 54 + (scale - 1.0) * 28,
       // Drag mouse/trackpad diaktifkan agar daftar filter dapat digeser di web.
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(
@@ -421,28 +545,152 @@ class _RegionChips extends StatelessWidget {
           itemBuilder: (context, index) {
             final filter = RegionFilter.values[index];
             final isSelected = filter == selected;
+            final count = counts?[filter];
+            final label = count == null
+                ? filter.label
+                : '${filter.label} ($count)';
             return ChoiceChip(
-              label: Text(filter.label),
+              key: Key('region_chip_${filter.name}'),
+              label: Text(label),
               selected: isSelected,
               showCheckmark: false,
               onSelected: (_) => onSelected(filter),
               labelStyle: TextStyle(
                 color: isSelected ? Colors.white : kDeepTeal,
-                fontWeight: FontWeight.w700,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                 fontSize: 13,
               ),
               selectedColor: kDeepTeal,
-              backgroundColor: Colors.white,
+              backgroundColor: kSurface,
               side: BorderSide(
-                color: isSelected ? kDeepTeal : kSand.withValues(alpha: 0.8),
+                color: isSelected ? kDeepTeal : kBorder,
               ),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _SummarySortBar extends StatelessWidget {
+  final int count;
+  final RegionFilter region;
+  final CountrySort sort;
+  final ValueChanged<CountrySort> onSortChanged;
+
+  const _SummarySortBar({
+    required this.count,
+    required this.region,
+    required this.sort,
+    required this.onSortChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final countLabel = region == RegionFilter.all
+        ? '$count Negara'
+        : '$count Negara · ${region.label}';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 16, 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            flex: 4,
+            child: Text(
+              countLabel,
+              key: const Key('home_country_count'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: kDeepTeal,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 7,
+            child: PopupMenuButton<CountrySort>(
+              key: const Key('home_sort_button'),
+              tooltip: 'Urutkan daftar negara',
+              initialValue: sort,
+              onSelected: onSortChanged,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: kBorder),
+              ),
+              itemBuilder: (context) => [
+                for (final option in CountrySort.values)
+                  PopupMenuItem<CountrySort>(
+                    value: option,
+                    child: Row(
+                      children: [
+                        Icon(
+                          option == sort
+                              ? Icons.check_rounded
+                              : Icons.sort_rounded,
+                          size: 18,
+                          color: option == sort ? kDeepTeal : kTextMuted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            option.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: kDeepTeal,
+                              fontWeight: option == sort
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Urutkan: ${sort.label}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: kTextSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      Icons.arrow_downward_rounded,
+                      size: 15,
+                      color: kTextSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

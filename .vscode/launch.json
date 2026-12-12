@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Country Explorer (UAS)",
+      "name": "Menu Modul (Default)",
       "request": "launch",
       "type": "dart",
       "program": "lib/main.dart",
@@ -11,10 +11,13 @@
       ]
     },
     {
-      "name": "Menu Modul",
+      "name": "Country Explorer (UAS)",
       "request": "launch",
       "type": "dart",
-      "program": "lib/menu_modul.dart"
+      "program": "lib/UAS/main.dart",
+      "toolArgs": [
+        "--dart-define-from-file=env.json"
+      ]
     },
     {
       "name": "Country Explorer (UTS)",

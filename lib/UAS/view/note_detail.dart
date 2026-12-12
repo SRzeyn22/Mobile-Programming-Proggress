@@ -5,6 +5,7 @@ import '../viewmodel/country_repository.dart';
 import '../viewmodel/travel_viewmodel.dart';
 import '../widgets/app_colors.dart';
 import '../widgets/country_flag.dart';
+import '../widgets/multi_date_calendar_picker.dart';
 import '../widgets/photo_strip.dart';
 import '../widgets/state_message.dart';
 import '../widgets/ui_parts.dart';
@@ -16,7 +17,15 @@ import '../widgets/ui_parts.dart';
 /// dihapus. Dibuka dari World Map lewat tombol "Lihat Detail Catatan".
 class NoteDetailPage extends StatelessWidget {
   final int noteId;
-  const NoteDetailPage({super.key, required this.noteId});
+  final TravelViewModel? viewModel;
+  final DateTime Function()? clock;
+
+  const NoteDetailPage({
+    super.key,
+    required this.noteId,
+    this.viewModel,
+    this.clock,
+  });
 
   static TravelNote? _find(List<TravelNote> notes, int id) {
     for (final note in notes) {
@@ -27,7 +36,7 @@ class NoteDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final vm = TravelViewModel.instance;
+    final vm = viewModel ?? TravelViewModel.instance;
     return ListenableBuilder(
       listenable: vm,
       builder: (context, _) {
@@ -43,9 +52,10 @@ class NoteDetailPage extends StatelessWidget {
               ? const StateMessage(
                   icon: Icons.search_off_rounded,
                   title: 'Catatan tidak ditemukan',
-                  message: 'Catatan ini mungkin sudah dihapus dari My Travel List.',
+                  message:
+                      'Catatan ini mungkin sudah dihapus dari My Travel List.',
                 )
-              : _NoteDetailBody(note: note),
+              : _NoteDetailBody(note: note, clock: clock),
         );
       },
     );
@@ -54,7 +64,8 @@ class NoteDetailPage extends StatelessWidget {
 
 class _NoteDetailBody extends StatelessWidget {
   final TravelNote note;
-  const _NoteDetailBody({required this.note});
+  final DateTime Function()? clock;
+  const _NoteDetailBody({required this.note, this.clock});
 
   @override
   Widget build(BuildContext context) {
@@ -139,12 +150,12 @@ class _NoteDetailBody extends StatelessWidget {
               style: TextStyle(
                 fontSize: 14,
                 height: 1.5,
-                color: note.description.isEmpty
-                    ? kTextMuted
-                    : kTextBody,
+                color: note.description.isEmpty ? kTextMuted : kTextBody,
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          _ScheduleDetailSection(note: note, now: (clock ?? DateTime.now)()),
           const SizedBox(height: 12),
           _Section(
             title: 'Lokasi',
@@ -220,10 +231,136 @@ class _Section extends StatelessWidget {
   }
 }
 
+class _ScheduleDetailSection extends StatelessWidget {
+  final TravelNote note;
+  final DateTime now;
+  const _ScheduleDetailSection({required this.note, required this.now});
+
+  @override
+  Widget build(BuildContext context) {
+    final visited = note.status == TravelStatus.visited;
+    final activeReminders = activeSchedulableReminders(note, now: now);
+    final activeSet = activeReminders.toSet();
+
+    final IconData statusIcon;
+    final String statusLabel;
+    final Color statusBg;
+    final Color statusFg;
+
+    if (visited) {
+      statusIcon = Icons.notifications_off_outlined;
+      statusLabel = 'Nonaktif — perjalanan sudah dikunjungi';
+      statusBg = kSoftSand;
+      statusFg = kTextSecondary;
+    } else if (activeReminders.isNotEmpty) {
+      statusIcon = Icons.notifications_active_rounded;
+      statusLabel =
+          'Aktif terjadwal pukul ${note.formattedReminderTimeDisplay}';
+      statusBg = kSoftSeafoam;
+      statusFg = kDeepTeal;
+    } else if (note.reminderDates.isEmpty) {
+      statusIcon = Icons.notifications_none_rounded;
+      statusLabel = 'Belum ada pengingat yang diatur';
+      statusBg = kSoftSand;
+      statusFg = kTextSecondary;
+    } else if (note.plannedVisitDate == null) {
+      statusIcon = Icons.notifications_off_outlined;
+      statusLabel = 'Nonaktif — tanggal rencana belum ditentukan';
+      statusBg = kSoftSand;
+      statusFg = kTextSecondary;
+    } else {
+      statusIcon = Icons.notifications_off_outlined;
+      statusLabel = 'Tidak ada pengingat mendatang yang dapat dijadwalkan';
+      statusBg = kSoftSand;
+      statusFg = kTextSecondary;
+    }
+
+    return _Section(
+      title: 'Jadwal & Pengingat',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Row(
+            'Tanggal rencana',
+            note.plannedVisitDate == null
+                ? null
+                : formatIndonesianDate(note.plannedVisitDate!),
+            fallback: 'Belum ditentukan',
+          ),
+          if (note.actualVisitDate != null)
+            _Row('Tanggal aktual', formatIndonesianDate(note.actualVisitDate!)),
+          if (note.reminderDates.isNotEmpty)
+            _Row('Waktu pengingat', note.formattedReminderTime),
+          const SizedBox(height: 6),
+          const Text(
+            'Status pengingat',
+            style: TextStyle(color: kTextSecondary, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            key: const Key('detail_reminder_status'),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: statusBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(statusIcon, size: 16, color: statusFg),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(
+                      color: statusFg,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (note.reminderDates.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Tanggal pengingat',
+              style: TextStyle(color: kTextSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final date in note.reminderDates)
+                  SoftChip(
+                    icon: (!visited && activeSet.contains(date))
+                        ? Icons.event_available_rounded
+                        : Icons.event_busy_outlined,
+                    label: formatIndonesianDate(date),
+                    background: (!visited && activeSet.contains(date))
+                        ? kSoftSeafoam
+                        : kSoftSand,
+                    foreground: (!visited && activeSet.contains(date))
+                        ? kDeepTeal
+                        : kTextSecondary,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _Row extends StatelessWidget {
   final String label;
   final String? value;
-  const _Row(this.label, this.value);
+  final String fallback;
+  const _Row(this.label, this.value, {this.fallback = 'Tidak tersedia'});
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +378,7 @@ class _Row extends StatelessWidget {
           ),
           Expanded(
             child: Text(
-              value ?? 'Tidak tersedia',
+              value ?? fallback,
               style: TextStyle(
                 color: value == null ? kTextMuted : kDeepTeal,
                 fontSize: 14,

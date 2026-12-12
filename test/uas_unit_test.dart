@@ -121,6 +121,251 @@ void main() {
     });
   });
 
+  group('TravelNote tanggal perjalanan & pengingat', () {
+    test('1. membuat TravelNote dengan tanggal rencana (plannedVisitDate)', () {
+      final note = TravelNote(
+        id: 101,
+        title: 'Liburan Tokyo',
+        destination: 'Japan',
+        countryCode: 'JP',
+        description: 'Musim semi',
+        status: TravelStatus.wantToVisit,
+        userId: 1,
+        plannedVisitDate: DateTime(2027, 4, 15, 14, 30),
+      );
+
+      expect(note.plannedVisitDate, DateTime(2027, 4, 15));
+      expect(note.actualVisitDate, isNull);
+      expect(note.reminderDates, isEmpty);
+    });
+
+    test('2. membuat TravelNote dengan tanggal aktual (actualVisitDate)', () {
+      final note = TravelNote(
+        id: 102,
+        title: 'Trip Bali',
+        destination: 'Indonesia',
+        countryCode: 'ID',
+        description: 'Selesai',
+        status: TravelStatus.visited,
+        userId: 1,
+        actualVisitDate: DateTime(2026, 8, 20, 21, 45),
+      );
+
+      expect(note.actualVisitDate, DateTime(2026, 8, 20));
+      expect(note.plannedVisitDate, isNull);
+      expect(note.reminderDates, isEmpty);
+    });
+
+    test('3. menyimpan beberapa tanggal pengingat (reminderDates)', () {
+      final note = TravelNote(
+        id: 103,
+        title: 'Trip Kyoto',
+        destination: 'Japan',
+        countryCode: 'JP',
+        description: 'Siapkan paspor',
+        status: TravelStatus.wantToVisit,
+        userId: 1,
+        reminderDates: [
+          DateTime(2027, 4, 1),
+          DateTime(2027, 4, 10),
+          DateTime(2027, 4, 14),
+        ],
+      );
+
+      expect(note.reminderDates, [
+        DateTime(2027, 4, 1),
+        DateTime(2027, 4, 10),
+        DateTime(2027, 4, 14),
+      ]);
+    });
+
+    test('4. serialisasi dan deserialisasi seluruh properti tanggal', () {
+      final original = TravelNote(
+        id: 104,
+        title: 'Trip Seoul',
+        destination: 'South Korea',
+        countryCode: 'KR',
+        description: 'Rencana perjalanan',
+        status: TravelStatus.wantToVisit,
+        userId: 2,
+        plannedVisitDate: DateTime(2027, 5, 9),
+        actualVisitDate: DateTime(2027, 5, 12),
+        reminderDates: [DateTime(2027, 5, 1), DateTime(2027, 5, 8)],
+      );
+
+      final json = original.toJson();
+      expect(json['plannedVisitDate'], '2027-05-09');
+      expect(json['actualVisitDate'], '2027-05-12');
+      expect(json['reminderDates'], ['2027-05-01', '2027-05-08']);
+
+      final restored = TravelNote.fromJson(json);
+      expect(restored.plannedVisitDate, DateTime(2027, 5, 9));
+      expect(restored.actualVisitDate, DateTime(2027, 5, 12));
+      expect(restored.reminderDates, [
+        DateTime(2027, 5, 1),
+        DateTime(2027, 5, 8),
+      ]);
+    });
+
+    test('5. memastikan tanggal tidak bergeser akibat jam atau zona waktu', () {
+      final note = TravelNote(
+        id: 105,
+        title: 'Uji Zona Waktu',
+        destination: 'Japan',
+        countryCode: 'JP',
+        description: '',
+        status: TravelStatus.wantToVisit,
+        userId: 1,
+        plannedVisitDate: DateTime.utc(2027, 1, 1, 23, 59, 59),
+        actualVisitDate: DateTime.utc(2026, 12, 31, 0, 0, 1),
+        reminderDates: [
+          DateTime.utc(2026, 12, 30, 23, 30),
+          DateTime(2026, 12, 31, 0, 5),
+        ],
+      );
+
+      final json = note.toJson();
+      expect(json['plannedVisitDate'], '2027-01-01');
+      expect(json['actualVisitDate'], '2026-12-31');
+      expect(json['reminderDates'], ['2026-12-30', '2026-12-31']);
+
+      final fromIsoZ = TravelNote.fromJson({
+        ...json,
+        'plannedVisitDate': '2027-01-01T23:59:59.000Z',
+        'actualVisitDate': '2026-12-31T00:00:00.000Z',
+        'reminderDates': ['2026-12-30T23:30:00.000Z', '2026-12-31'],
+      });
+      expect(fromIsoZ.plannedVisitDate, DateTime(2027, 1, 1));
+      expect(fromIsoZ.actualVisitDate, DateTime(2026, 12, 31));
+      expect(fromIsoZ.reminderDates, [
+        DateTime(2026, 12, 30),
+        DateTime(2026, 12, 31),
+      ]);
+    });
+
+    test('6. membaca JSON TravelNote versi lama tanpa properti tanggal', () {
+      final legacyJson = {
+        'id': 7,
+        'title': 'Catatan Lama',
+        'destination': 'France',
+        'countryCode': 'FR',
+        'description': 'Dibuat sebelum fitur tanggal',
+        'status': 'wantToVisit',
+        'photos': ['AAEC'],
+        'userId': 3,
+      };
+
+      final note = TravelNote.fromJson(legacyJson);
+      expect(note.id, 7);
+      expect(note.title, 'Catatan Lama');
+      expect(note.destination, 'France');
+      expect(note.countryCode, 'FR');
+      expect(note.photos, ['AAEC']);
+      expect(note.userId, 3);
+      expect(note.plannedVisitDate, isNull);
+      expect(note.actualVisitDate, isNull);
+      expect(note.reminderDates, isEmpty);
+
+      // Nilai tanggal tidak valid di JSON tidak menyebabkan error.
+      final invalidDates = TravelNote.fromJson({
+        ...legacyJson,
+        'plannedVisitDate': '2026-02-30',
+        'actualVisitDate': 'bukan-tanggal',
+        'reminderDates': ['2026-13-01', '2027-03-05', null, ''],
+      });
+      expect(invalidDates.plannedVisitDate, isNull);
+      expect(invalidDates.actualVisitDate, isNull);
+      expect(invalidDates.reminderDates, [DateTime(2027, 3, 5)]);
+    });
+
+    test('7. mengosongkan plannedVisitDate melalui copyWith()', () {
+      final note = _note().copyWith(
+        plannedVisitDate: DateTime(2027, 6, 10),
+        actualVisitDate: DateTime(2027, 6, 15),
+      );
+
+      // Tidak mengirim plannedVisitDate mempertahankan nilai lama.
+      final unchanged = note.copyWith(title: 'Judul Baru');
+      expect(unchanged.plannedVisitDate, DateTime(2027, 6, 10));
+      expect(unchanged.actualVisitDate, DateTime(2027, 6, 15));
+
+      // Mengirim null secara eksplisit mengosongkan plannedVisitDate.
+      final cleared = unchanged.copyWith(plannedVisitDate: null);
+      expect(cleared.plannedVisitDate, isNull);
+      expect(cleared.actualVisitDate, DateTime(2027, 6, 15));
+      expect(cleared.toJson().containsKey('plannedVisitDate'), isFalse);
+    });
+
+    test('8. mengosongkan actualVisitDate melalui copyWith()', () {
+      final note = _note(status: TravelStatus.visited).copyWith(
+        plannedVisitDate: DateTime(2027, 6, 10),
+        actualVisitDate: DateTime(2027, 6, 15),
+      );
+
+      // Tidak mengirim actualVisitDate mempertahankan nilai lama.
+      final unchanged = note.copyWith(description: 'Diperbarui');
+      expect(unchanged.actualVisitDate, DateTime(2027, 6, 15));
+
+      // Mengirim null secara eksplisit mengosongkan actualVisitDate.
+      final cleared = unchanged.copyWith(actualVisitDate: null);
+      expect(cleared.actualVisitDate, isNull);
+      expect(cleared.plannedVisitDate, DateTime(2027, 6, 10));
+      expect(cleared.toJson().containsKey('actualVisitDate'), isFalse);
+    });
+
+    test('9. mengosongkan daftar reminderDates melalui copyWith()', () {
+      final note = _note().copyWith(
+        reminderDates: [DateTime(2027, 7, 1), DateTime(2027, 7, 5)],
+      );
+      expect(note.reminderDates.length, 2);
+
+      final cleared = note.copyWith(reminderDates: const []);
+      expect(cleared.reminderDates, isEmpty);
+      expect(cleared.toJson()['reminderDates'], isEmpty);
+    });
+
+    test('10. memastikan tanggal pengingat tidak duplikat dan terurut kronologis',
+        () {
+      final note = TravelNote(
+        id: 110,
+        title: 'Uji Urutan & Duplikat',
+        destination: 'Japan',
+        countryCode: 'JP',
+        description: '',
+        status: TravelStatus.wantToVisit,
+        userId: 1,
+        reminderDates: [
+          DateTime(2027, 9, 20, 18, 0),
+          DateTime(2027, 9, 5, 9, 0),
+          DateTime(2027, 9, 20, 7, 30), // duplikat beda jam
+          DateTime(2027, 8, 31, 23, 59),
+          DateTime.utc(2027, 9, 5, 22, 0), // duplikat beda zona waktu
+        ],
+      );
+
+      expect(note.reminderDates, [
+        DateTime(2027, 8, 31),
+        DateTime(2027, 9, 5),
+        DateTime(2027, 9, 20),
+      ]);
+
+      final fromUnsortedJson = TravelNote.fromJson({
+        ...note.toJson(),
+        'reminderDates': [
+          '2027-09-20',
+          '2027-09-05',
+          '2027-09-20',
+          '2027-08-31',
+        ],
+      });
+      expect(fromUnsortedJson.reminderDates, [
+        DateTime(2027, 8, 31),
+        DateTime(2027, 9, 5),
+        DateTime(2027, 9, 20),
+      ]);
+    });
+  });
+
   group('TravelStats', () {
     test('dihitung per negara dari data Travel List', () {
       final stats = TravelStats.fromNotes([

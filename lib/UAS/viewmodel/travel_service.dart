@@ -39,11 +39,11 @@ class TravelService {
     final response = await _send(
       () => _client.get(Uri.parse('$_baseUrl/posts/$id'), headers: _headers),
     );
-    _ensureStatus(response, const [200], 'membaca data dari server');
+    _ensureStatus(response, const [200], 'memuat data');
 
     final decoded = _decode(response.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const TravelException('Format respons server tidak sesuai.');
+      throw const TravelException('Gagal memuat data. Silakan coba lagi.');
     }
     return decoded;
   }
@@ -62,7 +62,7 @@ class TravelService {
 
     final decoded = _decode(response.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const TravelException('Format respons server tidak sesuai.');
+      throw const TravelException('Gagal menambahkan catatan. Silakan coba lagi.');
     }
     final id = decoded['id'];
     return id is num ? id.toInt() : 0;
@@ -106,18 +106,18 @@ class TravelService {
       return await request().timeout(_timeout);
     } on TimeoutException {
       throw const TravelException(
-        'Server terlalu lama merespons. Coba lagi beberapa saat.',
+        'Koneksi terlalu lama. Silakan coba lagi.',
       );
     } on http.ClientException {
       throw const TravelException(
-        'Tidak dapat terhubung ke server. Periksa koneksi internet.',
+        'Tidak ada koneksi internet. Periksa jaringan Anda.',
       );
     }
   }
 
   void _ensureStatus(http.Response response, List<int> ok, String action) {
     if (!ok.contains(response.statusCode)) {
-      throw TravelException('Gagal $action (HTTP ${response.statusCode}).');
+      throw TravelException('Gagal $action. Silakan coba lagi.');
     }
   }
 
@@ -125,7 +125,7 @@ class TravelService {
     try {
       return jsonDecode(body);
     } on FormatException {
-      throw const TravelException('Respons server bukan JSON yang valid.');
+      throw const TravelException('Gagal memproses data. Silakan coba lagi.');
     }
   }
 }

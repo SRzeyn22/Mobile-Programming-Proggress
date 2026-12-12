@@ -5,10 +5,47 @@ import 'view/detail.dart';
 import 'view/favorites.dart';
 import 'view/home.dart';
 import 'view/location.dart';
+import 'view/login_page.dart';
+import 'view/profile_page.dart';
+import 'view/register_page.dart';
 import 'view/travel_list.dart';
 import 'view/world_map.dart';
+import 'viewmodel/auth_service.dart';
 import 'viewmodel/favorite_service.dart';
+import 'viewmodel/travel_notification_service.dart';
+import 'viewmodel/travel_viewmodel.dart';
 import 'widgets/app_colors.dart';
+
+/// Menghubungkan session hooks antara [AuthService], [FavoriteService],
+/// [TravelViewModel], dan [TravelNotificationService], lalu memulihkan sesi
+/// tersimpan sebelum UI ditampilkan.
+Future<void> initializeAuthSession({
+  AuthService? authService,
+  FavoriteService? favoriteService,
+  TravelViewModel? travelViewModel,
+  TravelNotificationService? notificationService,
+  bool forceReload = false,
+}) async {
+  final auth = authService ?? AuthService.instance;
+  final favorites = favoriteService ?? FavoriteService.instance;
+  final travel = travelViewModel ?? TravelViewModel.instance;
+  final notifications =
+      notificationService ?? TravelNotificationService.instance;
+
+  await notifications.initialize();
+
+  auth.configureSessionHooks(
+    onAuthenticated: (userId) async {
+      await favorites.setUser(userId);
+      await travel.setUser(userId);
+    },
+    onLoggedOut: () async {
+      await favorites.clearSession();
+      await travel.clearSession();
+    },
+  );
+  await auth.loadSession(forceReload: forceReload);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,8 +57,9 @@ Future<void> main() async {
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
-  // Muat daftar favorit tersimpan sebelum UI tampil (aman: tidak melempar).
-  await FavoriteService.instance.load();
+  // Pulihkan sesi autentikasi + data per-akun (Favorites & Travel List)
+  // sebelum aplikasi dirender agar Home tidak pernah tampil sebelum sesi siap.
+  await initializeAuthSession();
   runApp(const CountryExplorerUasApp());
 }
 
@@ -241,7 +279,34 @@ ThemeData buildCoastalTheme() {
 }
 
 class CountryExplorerUasApp extends StatelessWidget {
-  const CountryExplorerUasApp({super.key});
+  final AuthService? authService;
+  final FavoriteService? favoriteService;
+  final TravelViewModel? travelViewModel;
+
+  const CountryExplorerUasApp({
+    super.key,
+    this.authService,
+    this.favoriteService,
+    this.travelViewModel,
+  });
+
+  AuthService get _auth => authService ?? AuthService.instance;
+  FavoriteService get _favorites => favoriteService ?? FavoriteService.instance;
+  TravelViewModel get _travel => travelViewModel ?? TravelViewModel.instance;
+
+  Widget _buildLogin(BuildContext context, {bool resetOnSuccess = false}) {
+    return LoginPage(
+      authService: _auth,
+      onOpenRegister: () => Navigator.pushNamed(context, '/register'),
+      onLoginSuccess: resetOnSuccess
+          ? () => Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false)
+          : null,
+    );
+  }
+
+  Widget _protect(BuildContext context, Widget child) {
+    return _ProtectedRoute(auth: _auth, child: child);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -251,22 +316,138 @@ class CountryExplorerUasApp extends StatelessWidget {
       theme: buildCoastalTheme(),
       initialRoute: '/',
       routes: {
-        '/': (context) => const Home(),
+        '/': (context) => _AuthGate(
+          auth: _auth,
+          favorites: _favorites,
+          travel: _travel,
+          loginBuilder: (ctx) => _buildLogin(ctx),
+        ),
+        '/login': (context) => ListenableBuilder(
+          listenable: _auth,
+          builder: (ctx, _) => _auth.isLoggedIn
+              ? const Home()
+              : _buildLogin(ctx, resetOnSuccess: true),
+        ),
+        '/register': (context) => RegisterPage(
+          authService: _auth,
+          onRegisterSuccess: () =>
+              Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false),
+        ),
+        '/profile': (context) => _protect(
+          context,
+          ProfilePage(
+            authService: _auth,
+            favoriteService: _favorites,
+            travelViewModel: _travel,
+          ),
+        ),
         '/detail': (context) {
           // Argumen dicek aman (tanpa operator "!") agar route tidak crash
           // bila dipanggil tanpa kode negara.
           final args = ModalRoute.of(context)?.settings.arguments;
-          if (args is String && args.trim().isNotEmpty) {
-            return Detail(countryCode: args);
-          }
-          return const Scaffold(
-            body: Center(child: Text('Kode negara tidak valid.')),
-          );
+          final page = (args is String && args.trim().isNotEmpty)
+              ? Detail(countryCode: args)
+              : const Scaffold(
+                  body: Center(child: Text('Kode negara tidak valid.')),
+                );
+          return _protect(context, page);
         },
-        '/location': (context) => const LocationPage(),
-        '/travel': (context) => const TravelList(),
-        '/favorites': (context) => const FavoritesPage(),
-        '/map': (context) => const WorldMapPage(),
+        '/location': (context) => _protect(context, const LocationPage()),
+        '/travel': (context) => _protect(context, const TravelList()),
+        '/favorites': (context) => _protect(context, const FavoritesPage()),
+        '/map': (context) => _protect(context, const WorldMapPage()),
+      },
+    );
+  }
+}
+
+/// Gerbang autentikasi pada route `/`: memastikan pemulihan sesi selesai
+/// sebelum menampilkan [Home] atau [LoginPage].
+class _AuthGate extends StatefulWidget {
+  final AuthService auth;
+  final FavoriteService favorites;
+  final TravelViewModel travel;
+  final WidgetBuilder loginBuilder;
+
+  const _AuthGate({
+    required this.auth,
+    required this.favorites,
+    required this.travel,
+    required this.loginBuilder,
+  });
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.auth.isLoaded) {
+      initializeAuthSession(
+        authService: widget.auth,
+        favoriteService: widget.favorites,
+        travelViewModel: widget.travel,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.auth,
+      builder: (context, _) {
+        if (!widget.auth.isLoaded) {
+          return const Scaffold(
+            backgroundColor: kCream,
+            body: Center(child: CircularProgressIndicator(color: kOcean)),
+          );
+        }
+        return widget.auth.isLoggedIn
+            ? const Home()
+            : widget.loginBuilder(context);
+      },
+    );
+  }
+}
+
+/// Melindungi route yang membutuhkan sesi aktif. Bila pengguna belum login,
+/// halaman terproteksi tidak pernah dirender dan navigation stack diarahkan
+/// kembali ke `/` (`LoginPage`) agar tidak terjadi halaman duplikat.
+class _ProtectedRoute extends StatefulWidget {
+  final AuthService auth;
+  final Widget child;
+
+  const _ProtectedRoute({required this.auth, required this.child});
+
+  @override
+  State<_ProtectedRoute> createState() => _ProtectedRouteState();
+}
+
+class _ProtectedRouteState extends State<_ProtectedRoute> {
+  bool _redirectScheduled = false;
+
+  void _scheduleRedirect() {
+    if (_redirectScheduled) return;
+    _redirectScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.auth.isLoggedIn) return;
+      Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.auth,
+      builder: (context, _) {
+        if (!widget.auth.isLoggedIn) {
+          _scheduleRedirect();
+          return const Scaffold(backgroundColor: kCream);
+        }
+        _redirectScheduled = false;
+        return widget.child;
       },
     );
   }
